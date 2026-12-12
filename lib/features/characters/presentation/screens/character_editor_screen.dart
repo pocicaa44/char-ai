@@ -183,79 +183,84 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
               ),
             ),
           ),
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const SizedBox(height: 12),
-                Container(
-                  width: 44,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: tokens.inkBorder,
-                    borderRadius: BorderRadius.circular(BrutalConstants.rPill),
+          child: Material(
+            type: MaterialType.transparency,
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: 44,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: tokens.inkBorder,
+                      borderRadius: BorderRadius.circular(
+                        BrutalConstants.rPill,
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Divider(
-                  height: BrutalConstants.bMicro,
-                  thickness: BrutalConstants.bMicro,
-                  color: tokens.inkBorder,
-                ),
-                ListTile(
-                  key: const Key('avatar_option_gallery'),
-                  leading: Icon(
-                    Icons.photo_library_rounded,
-                    color: tokens.inkPrimary,
-                  ),
-                  title: Text(
-                    strings.chooseFromGallery,
-                    style: BrutalTypography.bodyDefault(tokens.inkPrimary)
-                        .copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  onTap: () => Navigator.of(sheetContext).pop('gallery'),
-                ),
-                Divider(
-                  height: BrutalConstants.bMicro,
-                  thickness: BrutalConstants.bMicro,
-                  color: tokens.inkBorder,
-                ),
-                ListTile(
-                  key: const Key('avatar_option_camera'),
-                  leading: Icon(
-                    Icons.photo_camera_rounded,
-                    color: tokens.inkPrimary,
-                  ),
-                  title: Text(
-                    strings.takePhoto,
-                    style: BrutalTypography.bodyDefault(tokens.inkPrimary)
-                        .copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  onTap: () => Navigator.of(sheetContext).pop('camera'),
-                ),
-                if (hasPhoto) ...<Widget>[
+                  const SizedBox(height: 10),
                   Divider(
                     height: BrutalConstants.bMicro,
                     thickness: BrutalConstants.bMicro,
                     color: tokens.inkBorder,
                   ),
                   ListTile(
-                    key: const Key('avatar_option_remove'),
+                    key: const Key('avatar_option_gallery'),
                     leading: Icon(
-                      Icons.delete_rounded,
-                      color: tokens.errorText,
+                      Icons.photo_library_rounded,
+                      color: tokens.inkPrimary,
                     ),
                     title: Text(
-                      strings.characterPhotoRemove,
-                      style: BrutalTypography.bodyDefault(tokens.errorText)
-                          .copyWith(fontWeight: FontWeight.w800),
+                      strings.chooseFromGallery,
+                      style: BrutalTypography.bodyDefault(tokens.inkPrimary)
+                          .copyWith(fontWeight: FontWeight.w700),
                     ),
-                    onTap: () => Navigator.of(sheetContext).pop('remove'),
+                    onTap: () => Navigator.of(sheetContext).pop('gallery'),
                   ),
+                  Divider(
+                    height: BrutalConstants.bMicro,
+                    thickness: BrutalConstants.bMicro,
+                    color: tokens.inkBorder,
+                  ),
+                  ListTile(
+                    key: const Key('avatar_option_camera'),
+                    leading: Icon(
+                      Icons.photo_camera_rounded,
+                      color: tokens.inkPrimary,
+                    ),
+                    title: Text(
+                      strings.takePhoto,
+                      style: BrutalTypography.bodyDefault(tokens.inkPrimary)
+                          .copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    onTap: () => Navigator.of(sheetContext).pop('camera'),
+                  ),
+                  if (hasPhoto) ...<Widget>[
+                    Divider(
+                      height: BrutalConstants.bMicro,
+                      thickness: BrutalConstants.bMicro,
+                      color: tokens.inkBorder,
+                    ),
+                    ListTile(
+                      key: const Key('avatar_option_remove'),
+                      leading: Icon(
+                        Icons.delete_rounded,
+                        color: tokens.errorText,
+                      ),
+                      title: Text(
+                        strings.characterPhotoRemove,
+                        style: BrutalTypography.bodyDefault(tokens.errorText)
+                            .copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      onTap: () => Navigator.of(sheetContext).pop('remove'),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
                 ],
-                const SizedBox(height: 8),
-              ],
+              ),
             ),
           ),
         );

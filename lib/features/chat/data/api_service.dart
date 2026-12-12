@@ -149,72 +149,87 @@ class ApiService {
   /// immediately to [byteStream].
   Stream<String> parseSseByteStream(Stream<List<int>> byteStream) {
     late final StreamController<String> controller;
-    StreamSubscription<String>? lineSubscription;
+    StreamSubscription<List<int>>? byteSubscription;
     final buffer = StringBuffer();
+    var stopped = false;
+
+    void handleLine(String line) {
+      if (stopped || controller.isClosed) {
+        return;
+      }
+      if (line.isEmpty || line.startsWith(':')) {
+        return;
+      }
+      if (!line.startsWith('data:')) {
+        return;
+      }
+
+      var payload = line.substring(5);
+      if (payload.startsWith(' ')) {
+        payload = payload.substring(1);
+      }
+
+      final SseChunk? chunk;
+      try {
+        chunk = parseSseDataPayload(payload);
+      } on ApiRequestException catch (error, stackTrace) {
+        stopped = true;
+        final sub = byteSubscription;
+        byteSubscription = null;
+        if (sub != null) {
+          unawaited(sub.cancel());
+        }
+        if (!controller.isClosed) {
+          controller.addError(error, stackTrace);
+          unawaited(controller.close());
+        }
+        return;
+      }
+
+      if (chunk == null) {
+        return;
+      }
+      if (chunk.isDone) {
+        stopped = true;
+        final sub = byteSubscription;
+        byteSubscription = null;
+        if (sub != null) {
+          unawaited(sub.cancel());
+        }
+        if (!controller.isClosed) {
+          unawaited(controller.close());
+        }
+        return;
+      }
+      if (chunk.content.isNotEmpty) {
+        buffer.write(chunk.content);
+        controller.add(chunk.content);
+      }
+    }
 
     controller = StreamController<String>(
       onListen: () {
-        final lineStream = byteStream
-            .transform(const Utf8Decoder(allowMalformed: true))
-            .transform(const LineSplitter());
+        final lineSink = _CallbackLineSink(handleLine);
+        final stringSink = const LineSplitter().startChunkedConversion(
+          lineSink,
+        );
+        final byteSink = const Utf8Decoder(
+          allowMalformed: true,
+        ).startChunkedConversion(stringSink);
 
-        lineSubscription = lineStream.listen(
-          (line) {
-            if (controller.isClosed) {
+        byteSubscription = byteStream.listen(
+          (chunk) {
+            if (stopped || controller.isClosed) {
               return;
             }
-            if (line.isEmpty || line.startsWith(':')) {
-              return;
-            }
-            if (!line.startsWith('data:')) {
-              return;
-            }
-
-            var payload = line.substring(5);
-            if (payload.startsWith(' ')) {
-              payload = payload.substring(1);
-            }
-
-            final SseChunk? chunk;
-            try {
-              chunk = parseSseDataPayload(payload);
-            } on ApiRequestException catch (error, stackTrace) {
-              final sub = lineSubscription;
-              lineSubscription = null;
-              if (sub != null) {
-                unawaited(sub.cancel());
-              }
-              if (!controller.isClosed) {
-                controller.addError(error, stackTrace);
-                unawaited(controller.close());
-              }
-              return;
-            }
-
-            if (chunk == null) {
-              return;
-            }
-            if (chunk.isDone) {
-              final sub = lineSubscription;
-              lineSubscription = null;
-              if (sub != null) {
-                unawaited(sub.cancel());
-              }
-              if (!controller.isClosed) {
-                unawaited(controller.close());
-              }
-              return;
-            }
-            if (chunk.content.isNotEmpty) {
-              buffer.write(chunk.content);
-              controller.add(chunk.content);
-            }
+            byteSink.add(chunk);
           },
           onError: (Object error, StackTrace stackTrace) {
-            lineSubscription = null;
-            if (controller.isClosed) {
+            byteSubscription = null;
+            if (stopped || controller.isClosed) {
               return;
             }
+            stopped = true;
             if (error is ApiRequestException ||
                 error is StreamInterruptedException) {
               controller.addError(error, stackTrace);
@@ -230,26 +245,28 @@ class ApiService {
             unawaited(controller.close());
           },
           onDone: () {
-            lineSubscription = null;
-            if (!controller.isClosed) {
-              unawaited(controller.close());
+            byteSubscription = null;
+            if (!stopped && !controller.isClosed) {
+              byteSink.close();
+              if (!controller.isClosed) {
+                unawaited(controller.close());
+              }
             }
           },
           cancelOnError: true,
         );
       },
       onPause: () {
-        lineSubscription?.pause();
+        byteSubscription?.pause();
       },
       onResume: () {
-        lineSubscription?.resume();
+        byteSubscription?.resume();
       },
-      onCancel: () async {
-        final sub = lineSubscription;
-        lineSubscription = null;
-        if (sub != null) {
-          await sub.cancel();
-        }
+      onCancel: () {
+        stopped = true;
+        final sub = byteSubscription;
+        byteSubscription = null;
+        return sub?.cancel();
       },
     );
 
@@ -724,4 +741,16 @@ class ApiService {
     }
     return null;
   }
+}
+
+class _CallbackLineSink implements Sink<String> {
+  _CallbackLineSink(this._onLine);
+
+  final void Function(String line) _onLine;
+
+  @override
+  void add(String data) => _onLine(data);
+
+  @override
+  void close() {}
 }

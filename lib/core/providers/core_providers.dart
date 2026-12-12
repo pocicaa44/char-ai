@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/characters/data/character_avatar_service.dart';
+import '../../features/characters/data/character_json_file_service.dart';
 import '../../features/characters/data/character_repository.dart';
+import '../../features/characters/domain/character_json_schema.dart';
 import '../../features/chat/data/api_service.dart';
 import '../../features/chat/data/chat_repository.dart';
 import '../../features/chat/data/prompt_builder.dart';
@@ -41,6 +43,18 @@ final apiServiceProvider = Provider<ApiService>((ref) {
 /// Picks and compresses character profile photos into local app storage.
 final characterAvatarServiceProvider = Provider<CharacterAvatarService>((ref) {
   return CharacterAvatarService();
+});
+
+/// Strict validator, parser, and template generator for character `.json` files.
+final characterJsonValidatorProvider = Provider<CharacterJsonValidator>((ref) {
+  return const CharacterJsonValidator();
+});
+
+/// Platform file picker and Downloads template saver for character JSON imports.
+final characterJsonFileServiceProvider = Provider<CharacterJsonFileService>((
+  ref,
+) {
+  return CharacterJsonFileService();
 });
 
 /// Character CRUD repository backed by Drift SQLite.

@@ -109,23 +109,19 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
       expect(find.textContaining('9router'), findsNothing);
 
-      // Verify defaults for URL and Model.
-      final baseUrlEditable = tester.widget<EditableText>(
-        find.descendant(
-          of: find.byKey(const Key('settings_base_url_field')),
-          matching: find.byType(EditableText),
-        ),
-      );
-      final modelIdEditable = tester.widget<EditableText>(
-        find.descendant(
-          of: find.byKey(const Key('settings_model_id_field')),
-          matching: find.byType(EditableText),
-        ),
-      );
-      expect(baseUrlEditable.controller.text, AppConstants.defaultBaseUrl);
-      expect(modelIdEditable.controller.text, AppConstants.defaultModelId);
+      final settingsScrollable = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
 
       // Verify Theme mode selector (System | Light | Dark) switches live.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_theme_selector')),
+        200,
+        scrollable: settingsScrollable,
+      );
       expect(find.byKey(const Key('settings_theme_selector')), findsOneWidget);
       await tester.tap(find.text('Dark'));
       await tester.pumpAndSettle();
@@ -136,6 +132,11 @@ void main() {
       );
 
       // Verify AI Token Compression selector is present and switches live.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_token_compression_selector')),
+        200,
+        scrollable: settingsScrollable,
+      );
       expect(
         find.byKey(const Key('settings_token_compression_selector')),
         findsOneWidget,
@@ -147,7 +148,26 @@ void main() {
         'aggressive',
       );
 
+      // Verify defaults for URL and Model.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_base_url_field')),
+        200,
+        scrollable: settingsScrollable,
+      );
+      final baseUrlEditable = tester.widget<EditableText>(
+        find.descendant(
+          of: find.byKey(const Key('settings_base_url_field')),
+          matching: find.byType(EditableText),
+        ),
+      );
+      expect(baseUrlEditable.controller.text, AppConstants.defaultBaseUrl);
+
       // Verify API Key field is masked by default and toggle works cleanly.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_api_key_field')),
+        200,
+        scrollable: settingsScrollable,
+      );
       final apiKeyEditableFinder = find.descendant(
         of: find.byKey(const Key('settings_api_key_field')),
         matching: find.byType(EditableText),
@@ -183,6 +203,19 @@ void main() {
         isTrue,
       );
 
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_model_id_field')),
+        200,
+        scrollable: settingsScrollable,
+      );
+      final modelIdEditable = tester.widget<EditableText>(
+        find.descendant(
+          of: find.byKey(const Key('settings_model_id_field')),
+          matching: find.byType(EditableText),
+        ),
+      );
+      expect(modelIdEditable.controller.text, AppConstants.defaultModelId);
+
       // Save settings and verify persistence via repository.
       await tester.tap(find.byKey(const Key('settings_save_button')));
       await tester.pumpAndSettle();
@@ -203,6 +236,11 @@ void main() {
       expect(find.text('Settings saved.'), findsOneWidget);
 
       // Switch language to Bahasa Indonesia and verify UI localizes live.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_language_selector')),
+        -200,
+        scrollable: settingsScrollable,
+      );
       await tester.tap(find.text('Bahasa Indonesia'));
       await tester.pumpAndSettle();
 

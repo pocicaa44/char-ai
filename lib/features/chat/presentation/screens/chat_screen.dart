@@ -211,10 +211,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         color: tokens.inkPrimary,
                       ),
                       const SizedBox(width: 12),
-                      Text(
-                        strings.memoryMenuTitle,
-                        style: BrutalTypography.bodyDefault(tokens.inkPrimary)
-                            .copyWith(fontWeight: FontWeight.w700),
+                      Flexible(
+                        child: Text(
+                          strings.memoryMenuTitle,
+                          overflow: TextOverflow.ellipsis,
+                          style: BrutalTypography.bodyDefault(tokens.inkPrimary)
+                              .copyWith(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ],
                   ),

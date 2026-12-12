@@ -64,6 +64,83 @@ class AppStrings {
       ? 'Gagal menghapus karakter: $error'
       : 'Failed to delete character: $error';
 
+  // Import Character JSON
+  String get importJson => isIndonesian ? 'Impor JSON' : 'Import JSON';
+  String get importCharacterTitle =>
+      isIndonesian ? 'Impor Karakter' : 'Import Character';
+  String get chooseJsonFile =>
+      isIndonesian ? 'Pilih file .json' : 'Choose .json file';
+  String get downloadTemplate =>
+      isIndonesian ? 'Unduh Template' : 'Download Template';
+  String get downloadingTemplate => isIndonesian ? 'Menyimpan...' : 'Saving...';
+  String get importAction => isIndonesian ? 'Impor' : 'Import';
+  String get importingAction => isIndonesian ? 'Mengimpor...' : 'Importing...';
+  String templateSavedNotice(String location) =>
+      isIndonesian ? 'Tersimpan di $location' : 'Saved to $location';
+  String characterImportedSnackbar(String name) =>
+      isIndonesian ? '"$name" berhasil diimpor.' : '"$name" imported.';
+  String get importInvalidExtensionError => isIndonesian
+      ? 'Pilih file berformat .json.'
+      : 'Please select a .json file.';
+  String get importEmptyFileError => isIndonesian
+      ? 'File yang dipilih kosong.'
+      : 'The selected file is empty.';
+  String get importFileTooLargeError => isIndonesian
+      ? 'Ukuran file terlalu besar (maks 1 MB).'
+      : 'File is too large (max 1 MB).';
+  String get importInvalidUtf8Error => isIndonesian
+      ? 'File tidak dapat dibaca sebagai teks.'
+      : 'File could not be read as text.';
+  String get importInvalidSyntaxError => isIndonesian
+      ? 'Format JSON tidak valid. Periksa kurung, tanda kutip, dan koma.'
+      : 'Invalid JSON format. Check brackets, quotes, and commas.';
+  String get importRootNotObjectError => isIndonesian
+      ? 'File JSON harus berisi satu objek karakter.'
+      : 'JSON file must contain a single character object.';
+  String importUnsupportedKeysError(List<String> keys) {
+    final joined = keys.join(', ');
+    if (isIndonesian) {
+      return 'Field tidak didukung: $joined.';
+    }
+    return keys.length == 1
+        ? 'Unsupported field: $joined.'
+        : 'Unsupported fields: $joined.';
+  }
+
+  String importMissingRequiredFieldError(String fieldName) => isIndonesian
+      ? 'Field wajib tidak ditemukan: $fieldName.'
+      : 'Missing required field: $fieldName.';
+  String get importEmptyNameError => isIndonesian
+      ? 'Nama karakter tidak boleh kosong.'
+      : 'Character name cannot be empty.';
+  String importInvalidFieldTypeError(String fieldName) => isIndonesian
+      ? 'Nilai "$fieldName" harus berupa teks.'
+      : 'Field "$fieldName" must be text.';
+  String importInvalidLanguageError(String value) => isIndonesian
+      ? 'Bahasa "$value" tidak valid. Gunakan auto, en, atau id.'
+      : 'Invalid language "$value". Use auto, en, or id.';
+  String get importBusyError => isIndonesian
+      ? 'Proses file lain masih berlangsung.'
+      : 'Another file action is already open.';
+  String get importPermissionDeniedError => isIndonesian
+      ? 'Izin penyimpanan ditolak. Izinkan akses untuk menyimpan ke Downloads.'
+      : 'Storage permission denied. Allow access to save to Downloads.';
+  String get importPickerUnavailableError => isIndonesian
+      ? 'Pemilih file tidak tersedia di perangkat ini.'
+      : 'No file picker found on this device.';
+  String get importReadFailedError => isIndonesian
+      ? 'Gagal membaca file yang dipilih.'
+      : 'Could not read the selected file.';
+  String get importSaveTemplateFailedError => isIndonesian
+      ? 'Gagal menyimpan template ke Downloads.'
+      : 'Could not save template to Downloads.';
+  String get importUnsupportedPlatformError => isIndonesian
+      ? 'Impor file tidak didukung di perangkat ini.'
+      : 'File import is not supported on this device.';
+  String get importUnexpectedError => isIndonesian
+      ? 'Gagal mengimpor karakter. Silakan coba lagi.'
+      : 'Could not import character. Please try again.';
+
   // Character Editor
   String get editCharacter => isIndonesian ? 'Edit Karakter' : 'Edit Character';
   String get saveChanges => isIndonesian ? 'Simpan Perubahan' : 'Save Changes';

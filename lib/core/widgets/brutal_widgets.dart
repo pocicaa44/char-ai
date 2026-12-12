@@ -387,38 +387,51 @@ class BrutalIconButton extends StatelessWidget {
   }
 }
 
-/// Pill-shaped Extended Neobrutalist FAB (`accentYellow`, `2.5 dp` border,
-/// `sLg (6, 6)` hard shadow, press-down physics).
+/// Pill-shaped Extended Neobrutalist FAB (`accentYellow` by default, `2.5 dp`
+/// border, `sLg (6, 6)` hard shadow, press-down physics).
 class BrutalFab extends StatelessWidget {
   const BrutalFab({
     super.key,
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.fillColor,
+    this.foregroundColor,
+    this.shadowOffset = BrutalConstants.sLg,
+    this.borderWidth = BrutalConstants.bHeavy,
+    this.minHeight = 52,
+    this.padding = const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onPressed;
+  final Color? fillColor;
+  final Color? foregroundColor;
+  final Offset shadowOffset;
+  final double borderWidth;
+  final double minHeight;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.brutal;
+    final resolvedFg = foregroundColor ?? tokens.onAccentInk;
     return BrutalPressable(
       onTap: onPressed,
-      fillColor: tokens.accentYellow,
-      borderWidth: BrutalConstants.bHeavy,
+      fillColor: fillColor ?? tokens.accentYellow,
+      borderWidth: borderWidth,
       borderRadius: BorderRadius.circular(BrutalConstants.rPill),
-      shadowOffset: BrutalConstants.sLg,
+      shadowOffset: shadowOffset,
       haptic: BrutalHaptic.light,
-      minHeight: 52,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+      minHeight: minHeight,
+      padding: padding,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Icon(icon, size: 22, color: tokens.onAccentInk),
+          Icon(icon, size: 22, color: resolvedFg),
           const SizedBox(width: 8),
-          Text(label, style: BrutalTypography.buttonLabel(tokens.onAccentInk)),
+          Text(label, style: BrutalTypography.buttonLabel(resolvedFg)),
         ],
       ),
     );
@@ -635,38 +648,40 @@ void showBrutalSnackBar(
 }) {
   final tokens = context.brutal;
   final fill = isError ? tokens.dangerRed : tokens.accentGreen;
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      behavior: SnackBarBehavior.floating,
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      padding: EdgeInsets.zero,
-      margin: const EdgeInsets.all(16),
-      content: Padding(
-        padding: const EdgeInsets.only(right: 4, bottom: 4),
-        child: BrutalSurface(
-          color: fill,
-          shadowOffset: BrutalConstants.sMd,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: <Widget>[
-              Icon(
-                isError ? Icons.error_rounded : Icons.check_circle_rounded,
-                size: 20,
-                color: tokens.onAccentInk,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  message,
-                  style: BrutalTypography.bodyDefault(tokens.onAccentInk)
-                      .copyWith(fontWeight: FontWeight.w700),
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        padding: EdgeInsets.zero,
+        margin: const EdgeInsets.all(16),
+        content: Padding(
+          padding: const EdgeInsets.only(right: 4, bottom: 4),
+          child: BrutalSurface(
+            color: fill,
+            shadowOffset: BrutalConstants.sMd,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  isError ? Icons.error_rounded : Icons.check_circle_rounded,
+                  size: 20,
+                  color: tokens.onAccentInk,
                 ),
-              ),
-            ],
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    message,
+                    style: BrutalTypography.bodyDefault(tokens.onAccentInk)
+                        .copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
 }

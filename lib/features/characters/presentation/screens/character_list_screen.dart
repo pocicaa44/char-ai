@@ -10,10 +10,29 @@ import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../domain/character_model.dart';
 import '../providers/character_providers.dart';
 import '../widgets/character_card.dart';
+import '../widgets/import_character_json_dialog.dart';
 
 /// Home screen launching directly into the local character list with zero auth.
 class CharacterListScreen extends ConsumerWidget {
   const CharacterListScreen({super.key});
+
+  Future<void> _openImportJsonDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final imported = await showDialog<CharacterModel>(
+      context: context,
+      builder: (_) => const ImportCharacterJsonDialog(),
+    );
+    if (imported == null || !context.mounted) {
+      return;
+    }
+    final strings = ref.read(appStringsProvider);
+    showBrutalSnackBar(
+      context,
+      strings.characterImportedSnackbar(imported.name),
+    );
+  }
 
   Future<void> _confirmAndDeleteCharacter(
     BuildContext context,
@@ -182,7 +201,7 @@ class CharacterListScreen extends ConsumerWidget {
                 if (characters.isEmpty) {
                   return Center(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(28),
+                      padding: const EdgeInsets.fromLTRB(28, 28, 28, 156),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
@@ -236,7 +255,7 @@ class CharacterListScreen extends ConsumerWidget {
                 }
 
                 return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 156),
                   itemCount: characters.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
@@ -256,11 +275,29 @@ class CharacterListScreen extends ConsumerWidget {
           ),
         ],
       ),
-      floatingActionButton: BrutalFab(
-        key: const Key('create_character_fab'),
-        onPressed: () => AppRouter.openCharacterCreate(context),
-        icon: Icons.add_rounded,
-        label: strings.newCharacter,
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          BrutalFab(
+            key: const Key('import_character_json_button'),
+            onPressed: () => _openImportJsonDialog(context, ref),
+            icon: Icons.upload_file_rounded,
+            label: strings.importJson,
+            fillColor: tokens.accentBlue,
+            shadowOffset: BrutalConstants.sMd,
+            borderWidth: BrutalConstants.bStandard,
+            minHeight: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+          ),
+          const SizedBox(height: 8),
+          BrutalFab(
+            key: const Key('create_character_fab'),
+            onPressed: () => AppRouter.openCharacterCreate(context),
+            icon: Icons.add_rounded,
+            label: strings.newCharacter,
+          ),
+        ],
       ),
     );
   }

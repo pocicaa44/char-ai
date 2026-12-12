@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:char_ai/core/constants/app_constants.dart';
 import 'package:char_ai/core/localization/app_language.dart';
 import 'package:char_ai/features/characters/data/character_avatar_service.dart';
+import 'package:char_ai/features/characters/data/character_json_file_service.dart';
 import 'package:char_ai/features/characters/data/character_repository.dart';
 import 'package:char_ai/features/characters/domain/character_model.dart';
 import 'package:char_ai/features/chat/data/chat_repository.dart';
@@ -40,6 +42,47 @@ class FakeCharacterAvatarService extends CharacterAvatarService {
     if (avatarPath != null && avatarPath.trim().isNotEmpty) {
       deletedPaths.add(avatarPath);
     }
+  }
+}
+
+/// In-memory fake for [CharacterJsonFileService] avoiding native platform channels.
+class FakeCharacterJsonFileService extends CharacterJsonFileService {
+  FakeCharacterJsonFileService({
+    this.nextPickedFile,
+    this.pickError,
+    this.saveError,
+  });
+
+  PickedJsonFile? nextPickedFile;
+  Object? pickError;
+  Object? saveError;
+
+  int pickCallCount = 0;
+  final List<({String fileName, Uint8List bytes})> savedTemplates =
+      <({String fileName, Uint8List bytes})>[];
+
+  @override
+  Future<PickedJsonFile?> pickJsonFile() async {
+    pickCallCount++;
+    if (pickError != null) {
+      throw pickError!;
+    }
+    return nextPickedFile;
+  }
+
+  @override
+  Future<SavedTemplateResult> saveTemplateToDownloads({
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    if (saveError != null) {
+      throw saveError!;
+    }
+    savedTemplates.add((fileName: fileName, bytes: bytes));
+    return SavedTemplateResult(
+      fileName: fileName,
+      location: 'Downloads/$fileName',
+    );
   }
 }
 

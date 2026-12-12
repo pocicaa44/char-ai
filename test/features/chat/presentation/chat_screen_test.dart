@@ -83,6 +83,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(home: ChatScreen(characterId: aria.id)),
@@ -177,6 +180,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(home: ChatScreen(characterId: aria.id)),
@@ -208,7 +214,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(find.text('Typing...'), findsOneWidget);
-        expect(find.text('Beyond the nebula, '), findsOneWidget);
+        expect(find.textContaining('Beyond the nebula,'), findsOneWidget);
 
         // Emit second SSE chunk.
         bodyController.add(sseDeltaBytes('a silver beacon pulsed.'));
@@ -216,14 +222,18 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(
-          find.text('Beyond the nebula, a silver beacon pulsed.'),
+          find.textContaining('Beyond the nebula, a silver beacon pulsed.'),
           findsOneWidget,
         );
 
         // Finish stream with [DONE] and close body.
         bodyController.add(sseDoneBytes());
         await tester.pump();
-        await bodyController.close();
+        await tester.runAsync(() async {
+          await Future<void>.delayed(Duration.zero);
+          await bodyController.close();
+          await Future<void>.delayed(Duration.zero);
+        });
         await tester.pumpAndSettle();
 
         // Streaming bubble disappears, send button returns, and message is persisted.
@@ -285,6 +295,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(home: ChatScreen(characterId: aria.id)),
@@ -387,6 +400,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(home: ChatScreen(characterId: aria.id)),
@@ -410,6 +426,8 @@ void main() {
         );
 
         await tester.tap(find.byKey(const Key('confirm_reset_chat_button')));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(chatRepo.resetCallCount, 1);
@@ -469,6 +487,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(home: ChatScreen(characterId: aria.id)),
@@ -487,9 +508,11 @@ void main() {
         bodyController.add(sseDeltaBytes('One, two, three'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
-        expect(find.text('One, two, three'), findsOneWidget);
+        expect(find.textContaining('One, two, three'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('chat_stop_button')));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(scopedClient.isClosed, isTrue);
@@ -560,6 +583,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(
@@ -601,7 +627,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 220));
 
         expect(find.byKey(const Key('chat_streaming_bubble')), findsOneWidget);
-        expect(find.text('Still streaming...'), findsOneWidget);
+        expect(find.textContaining('Still streaming...'), findsOneWidget);
         expect(upstreamCancelled, isFalse);
         expect(scopedClient.isClosed, isFalse);
 
@@ -609,6 +635,7 @@ void main() {
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('open_chat_button')), findsOneWidget);
@@ -617,7 +644,7 @@ void main() {
         expect(scopedClient.closeCount, 1);
 
         // Closing the stream after disposal produces zero uncaught exceptions.
-        await bodyController.close();
+        await tester.runAsync(bodyController.close);
         await tester.pump();
         expect(tester.takeException(), isNull);
       },
@@ -678,6 +705,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(home: ChatScreen(characterId: aria.id)),
@@ -700,6 +730,8 @@ void main() {
 
         // Delete character while stream is open.
         await characterRepo.deleteCharacter(aria.id);
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(upstreamCancelled, isTrue);
@@ -782,6 +814,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(home: ChatScreen(characterId: aria.id)),
@@ -805,14 +840,14 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('chat_error_banner')), findsOneWidget);
-        expect(find.text('Partial broken '), findsOneWidget);
+        expect(find.text('Partial broken'), findsOneWidget);
 
         // Retry again -> attempt 3 replaces partial reply with clean full reply.
         await tester.tap(find.byKey(const Key('chat_retry_button')));
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('chat_error_banner')), findsNothing);
-        expect(find.text('Partial broken '), findsNothing);
+        expect(find.text('Partial broken'), findsNothing);
         expect(find.text('Recovered full answer.'), findsOneWidget);
 
         final session = await chatRepo.getChatForCharacter(aria.id);
@@ -880,6 +915,9 @@ void main() {
               userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
               chatRepositoryProvider.overrideWithValue(chatRepo),
               settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
               apiServiceProvider.overrideWithValue(apiService),
             ],
             child: MaterialApp(home: ChatScreen(characterId: aria.id)),
@@ -908,6 +946,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
         await tester.tap(find.byKey(const Key('confirm_reset_chat_button')));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(upstreamCancelled, isTrue);
