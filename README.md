@@ -22,6 +22,7 @@ All chat history, characters, and long-term memories stay on-device in SQLite (D
 
 - **Zero-Auth Local-First Launch:** Opens straight to the Character List with no login or onboarding gate.
 - **Character Management (CRUD):** Create, edit, and delete custom AI characters with Name, compressed local Profile Photo (`image_picker` with deterministic initials fallback), Language (`Follow App`, `EN`, `ID`), Description, Personality, Scenario, optional Speaking Style, First Message, and SillyTavern-style Example Dialogue (`{{char}}` / `{{user}}` macros).
+- **Import Character via JSON:** Import single characters from `.json` files directly from the Home Screen (**Import JSON**), with strict schema/type validation and a one-tap **Download Template** button that saves `character_template.json` to your device's `Downloads` folder.
 - **User Persona Profile:** Singleton personal persona (`Name` + `Persona Context`) automatically injected into every character's system prompt and macro replacement.
 - **Real-Time SSE Streaming Chat:** Persistent single-session-per-character conversations with manual UTF-8 Server-Sent Events streaming, Stop generating (persisting partial replies), Regenerate / Retry without duplicating user turns, spam/degeneration guardrails, and confirmed Reset Chat.
 - **Hybrid Long-Term Memory (Token-Optimized):**
@@ -57,7 +58,7 @@ lib/
 │   ├── theme/brutal_theme.dart              # Neobrutalist design tokens & ThemeData
 │   └── widgets/brutal_widgets.dart          # Shared Neobrutalist UI components
 └── features/
-    ├── characters/                          # Character list, editor, compressed avatar service, CRUD repo
+    ├── characters/                          # Character list, editor, JSON import validator/modal/file service, avatar service, CRUD repo
     ├── chat/                                # Persistent chat repo, PromptBuilder, SSE/JSON ApiService, ChatController
     ├── memory/                              # Hybrid Long-Term Memory (retriever, prompts, FTS5 repo, manager, inspector UI)
     ├── profile/                             # Singleton local User Persona Profile
@@ -150,6 +151,53 @@ No API keys are hardcoded in the repository. On first launch:
 4. Enter your primary **Model** (defaults to `gpt-4o-mini`).
 5. *(Optional)* Set a cheaper/faster **Background Memory Model** for automatic fact extraction and summary compression, or leave it blank to reuse the primary model.
 6. Adjust **Language** (`English` / `Bahasa Indonesia`), **Theme** (`System` / `Light` / `Dark`), **AI Token Compression** (`Off` / `Balanced` / `Max`), and **Long-Term Memory** (`On` / `Off`), then tap **Save Settings**.
+
+---
+
+## Importing Characters via JSON
+
+You can import a single AI character configuration from a `.json` file directly on the Home Screen:
+
+1. Tap **Import JSON** (positioned above the **New Character** button on the Home Screen).
+2. *(Optional)* Tap **Download Template** to save a valid `character_template.json` directly into your device's public `Downloads` folder.
+3. Tap **Choose .json file** to pick a `.json` file from your device.
+4. Tap **Import** to validate and add the character—it appears immediately in the character list.
+
+### Supported JSON Schema
+
+Every field mirrors the Character Creation form. Unknown/extra keys, wrong value types, malformed JSON, or unsupported `language` codes are strictly rejected before saving.
+
+| Key | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `name` | `string` | **Yes** | — | Character display name (must be non-empty) |
+| `language` | `string` | No | `"auto"` | Conversation language: `"auto"` (follow app language), `"en"`, or `"id"` |
+| `description` | `string` | No | `""` | Brief summary of appearance, role, and background |
+| `personality` | `string` | No | `""` | Core traits, quirks, values, and emotional tendencies |
+| `scenario` | `string` | No | `""` | World context and how `{{char}}` and `{{user}}` meet |
+| `speakingStyle` | `string` | No | `""` | Tone, cadence, slang, or verbal habits |
+| `firstMessage` | `string` | No | `""` | Opening greeting sent when a chat begins (supports `{{char}}`, `{{user}}`, `*italic*`, `**bold**`) |
+| `exampleDialogue` | `string` | No | `""` | SillyTavern-style dialogue examples anchoring voice and formatting |
+
+### Example (`character_template.json`)
+
+```json
+{
+  "name": "Aria Vance",
+  "language": "auto",
+  "description": "Orbital archivist in a weathered flight jacket with sharp eyes for small details.",
+  "personality": "Calm, curious, witty, and fiercely loyal.",
+  "scenario": "{{char}} and {{user}} cross paths on the observation deck of Horizon Station during a solar storm.",
+  "speakingStyle": "Warm, grounded, and dryly humorous.",
+  "firstMessage": "*Taps the viewport glass lightly before glancing over.* Hey {{user}}, thought I was the only one still awake up here.",
+  "exampleDialogue": "{{user}}: What brings you here?\n{{char}}: *smiles faintly* Looking for a quiet view and someone worth talking to."
+}
+```
+
+### Validation & Storage Notes
+
+- **File constraints:** Must use the `.json` extension, valid UTF-8 text (BOM supported), top-level JSON object, and size ≤ 1 MB.
+- **Avatar photo:** Profile photos remain local app assets and are not imported via JSON; you can add or change a character's photo afterward via **Edit**.
+- **Android permissions:** Picking files uses the Storage Access Framework (`ACTION_OPEN_DOCUMENT`) with zero storage permissions. Downloading `character_template.json` uses `MediaStore.Downloads` on Android 10+ (API 29+, zero permissions) and requests `WRITE_EXTERNAL_STORAGE` at runtime on Android 7–9 (API 24–28).
 
 ---
 
