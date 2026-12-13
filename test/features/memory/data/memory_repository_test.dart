@@ -183,5 +183,178 @@ void main() {
       await characterRepo.deleteCharacter(character.id);
       expect(await memoryRepo.getFacts(session.id), isEmpty);
     });
+
+    test('editUserMessageAndTruncateAfter updates user message, truncates subsequent messages, and rejects assistant messages', () async {
+      final character = await characterRepo.createCharacter(
+        name: 'Aria',
+        firstMessage: 'Hi {{user}}!',
+      );
+      final session = await chatRepo.getOrCreateChatForCharacter(character);
+      final u1 = await chatRepo.addMessage(
+        chatId: session.id,
+        role: ChatRole.user,
+        content: 'First question',
+      );
+      final a1 = await chatRepo.addMessage(
+        chatId: session.id,
+        role: ChatRole.assistant,
+        content: 'First answer',
+      );
+      await chatRepo.addMessage(
+        chatId: session.id,
+        role: ChatRole.user,
+        content: 'Follow-up question',
+      );
+      await chatRepo.addMessage(
+        chatId: session.id,
+        role: ChatRole.assistant,
+        content: 'Follow-up answer',
+      );
+
+      // Editing an assistant message must be rejected.
+      await expectLater(
+        () => chatRepo.editUserMessageAndTruncateAfter(
+          chatId: session.id,
+          messageId: a1.id,
+          newContent: 'Tampered assistant text',
+        ),
+        throwsStateError,
+      );
+
+      // Editing u1 updates u1 and deletes a1 + follow-up turns, keeping greeting.
+      final edited = await chatRepo.editUserMessageAndTruncateAfter(
+        chatId: session.id,
+        messageId: u1.id,
+        newContent: '  Updated first question  ',
+      );
+      expect(edited.id, u1.id);
+      expect(edited.sequence, u1.sequence);
+      expect(edited.content, 'Updated first question');
+
+      final remaining = await chatRepo.getMessages(session.id);
+      expect(remaining, hasLength(2));
+      expect(remaining[0].role, ChatRole.assistant);
+      expect(remaining[0].sequence, 1);
+      expect(remaining[1].id, u1.id);
+      expect(remaining[1].content, 'Updated first question');
+      expect(remaining[1].sequence, 2);
+
+      // Next appended reply gets strictly monotonic sequence 3.
+      final freshReply = await chatRepo.addMessage(
+        chatId: session.id,
+        role: ChatRole.assistant,
+        content: 'Fresh answer',
+      );
+      expect(freshReply.sequence, 3);
+    });
+
+    test('rollbackFromSequence removes affected facts, FTS5 entries, summaries, and tainted core memory while preserving earlier & manual memory', () async {
+      final character = await characterRepo.createCharacter(name: 'Rina');
+      final session = await chatRepo.getOrCreateChatForCharacter(character);
+
+      // Manual fact (sourceSequence == 0) must always survive rollbacks.
+      await memoryRepo.addManualFact(
+        chatId: session.id,
+        content: 'User is allergic to peanuts.',
+      );
+
+      // Batch 1 (1..10) and Batch 2 (11..20)
+      await memoryRepo.saveExtractionBatch(
+        chatId: session.id,
+        newFacts: const <String>['User loves black coffee.'],
+        rollingSummary: 'Batch 1 coffee chat.',
+        startSequence: 1,
+        endSequence: 10,
+      );
+      await memoryRepo.saveExtractionBatch(
+        chatId: session.id,
+        newFacts: const <String>['User adopted a puppy named Astro.'],
+        rollingSummary: 'Batch 2 puppy chat.',
+        startSequence: 11,
+        endSequence: 20,
+      );
+
+      // Roll back from sequence 15 -> removes batch 2 fact + FTS5 + summary, keeps batch 1 + manual.
+      final partialRollback = await memoryRepo.rollbackFromSequence(
+        chatId: session.id,
+        fromSequence: 15,
+      );
+      expect(partialRollback.didRollback, isTrue);
+      expect(partialRollback.factsRemoved, 1);
+      expect(partialRollback.summariesRemoved, 1);
+      expect(partialRollback.coreMemoryCleared, isFalse);
+      expect(partialRollback.previousProcessedSequence, 20);
+      expect(partialRollback.newProcessedSequence, 10);
+
+      final factsAfterPartial = await memoryRepo.getFacts(session.id);
+      expect(
+        factsAfterPartial.map((f) => f.content),
+        unorderedEquals(<String>[
+          'User is allergic to peanuts.',
+          'User loves black coffee.',
+        ]),
+      );
+      final summariesAfterPartial = await memoryRepo.getSummaries(session.id);
+      expect(summariesAfterPartial, hasLength(1));
+      expect(summariesAfterPartial.single.endSequence, 10);
+
+      // Verify FTS5 index no longer returns the deleted puppy fact.
+      final puppyCtx = await memoryRepo.retrieveRelevantContext(
+        chatId: session.id,
+        queryText: 'How is puppy Astro doing?',
+      );
+      expect(puppyCtx.relevantFacts, isEmpty);
+      final coffeeCtx = await memoryRepo.retrieveRelevantContext(
+        chatId: session.id,
+        queryText: 'Want some black coffee?',
+      );
+      expect(coffeeCtx.relevantFacts, <String>['User loves black coffee.']);
+
+      // Now compress batch 1 into Core Memory (covering 1..10), then add batch 2 (11..20).
+      await memoryRepo.applyHierarchicalCompression(
+        chatId: session.id,
+        compressedCoreMemory: 'User and Rina bonded over black coffee.',
+        mergedSummaryIds: summariesAfterPartial.map((s) => s.id).toList(),
+      );
+      await memoryRepo.saveExtractionBatch(
+        chatId: session.id,
+        newFacts: const <String>['User bought a red bicycle.'],
+        rollingSummary: 'Batch 2 bicycle chat.',
+        startSequence: 11,
+        endSequence: 20,
+      );
+
+      // Roll back from sequence 12 (> coreCoveredThrough=10) -> Core Memory preserved!
+      final postCoreRollback = await memoryRepo.rollbackFromSequence(
+        chatId: session.id,
+        fromSequence: 12,
+      );
+      expect(postCoreRollback.coreMemoryCleared, isFalse);
+      expect(postCoreRollback.factsRemoved, 1);
+      expect(postCoreRollback.summariesRemoved, 1);
+      expect(postCoreRollback.newProcessedSequence, 10);
+      expect(
+        (await memoryRepo.getMemoryState(session.id)).coreMemory,
+        'User and Rina bonded over black coffee.',
+      );
+
+      // Roll back from sequence 5 (<= coreCoveredThrough=10) -> Core Memory cleared & seq reset to 0, manual fact preserved!
+      final coreRollback = await memoryRepo.rollbackFromSequence(
+        chatId: session.id,
+        fromSequence: 5,
+      );
+      expect(coreRollback.didRollback, isTrue);
+      expect(coreRollback.coreMemoryCleared, isTrue);
+      expect(coreRollback.factsRemoved, 1);
+      expect(coreRollback.newProcessedSequence, 0);
+
+      final finalState = await memoryRepo.getMemoryState(session.id);
+      expect(finalState.coreMemory, isEmpty);
+      expect(finalState.lastProcessedSequence, 0);
+      final remainingFacts = await memoryRepo.getFacts(session.id);
+      expect(remainingFacts.map((f) => f.content), <String>[
+        'User is allergic to peanuts.',
+      ]);
+    });
   });
 }

@@ -386,6 +386,49 @@ class FakeChatRepository implements ChatRepository {
   }
 
   @override
+  Future<ChatMessageModel> editUserMessageAndTruncateAfter({
+    required String chatId,
+    required String messageId,
+    required String newContent,
+  }) async {
+    final trimmed = newContent.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(
+        newContent,
+        'newContent',
+        'Edited message content cannot be empty',
+      );
+    }
+
+    final list = _messagesByChatId[chatId];
+    if (list == null) {
+      throw StateError('Message $messageId not found in chat $chatId.');
+    }
+    final index = list.indexWhere((m) => m.id == messageId);
+    if (index == -1) {
+      throw StateError('Message $messageId not found in chat $chatId.');
+    }
+    final target = list[index];
+    if (!target.isUser) {
+      throw StateError('Only user messages can be edited.');
+    }
+
+    final updated = target.copyWith(content: trimmed);
+    list[index] = updated;
+    list.removeWhere((m) => m.sequence > target.sequence);
+
+    final session = _sessionsById[chatId];
+    if (session != null) {
+      final updatedSession = session.copyWith(updatedAt: DateTime.now());
+      _sessionsById[chatId] = updatedSession;
+      _sessionsByCharacterId[updatedSession.characterId] = updatedSession;
+    }
+
+    _notifyMessages(chatId);
+    return updated;
+  }
+
+  @override
   Future<void> deleteMessage(String messageId) async {
     for (final entry in _messagesByChatId.entries) {
       final before = entry.value.length;
@@ -841,6 +884,84 @@ class FakeMemoryRepository implements MemoryRepository {
         return;
       }
     }
+  }
+
+  @override
+  Future<MemoryRollbackResult> rollbackFromSequence({
+    required String chatId,
+    required int fromSequence,
+  }) async {
+    if (fromSequence <= 0) {
+      return MemoryRollbackResult.none;
+    }
+
+    final prevState = _states[chatId];
+    final prevProcessed = prevState?.lastProcessedSequence ?? 0;
+    final existingCore = prevState?.coreMemory.trim() ?? '';
+    final summaryList = _summaries[chatId] ?? <MemorySummaryModel>[];
+    final coreCoveredThrough = existingCore.isEmpty
+        ? 0
+        : (summaryList.isNotEmpty
+              ? summaryList
+                        .map((s) => s.startSequence)
+                        .reduce((a, b) => a < b ? a : b) -
+                    1
+              : prevProcessed);
+    final coreInvalidated =
+        existingCore.isNotEmpty && fromSequence <= coreCoveredThrough;
+
+    final affectedSummaries = summaryList
+        .where((s) => s.endSequence >= fromSequence)
+        .toList(growable: false);
+    final factList = _facts[chatId] ?? <MemoryFactModel>[];
+    final affectedFacts = factList
+        .where((f) => f.sourceSequence >= fromSequence)
+        .toList(growable: false);
+
+    final int nextProcessed;
+    if (coreInvalidated) {
+      nextProcessed = 0;
+    } else if (prevProcessed < fromSequence) {
+      nextProcessed = prevProcessed;
+    } else {
+      var candidate = fromSequence - 1;
+      for (final summary in affectedSummaries) {
+        if (summary.startSequence - 1 < candidate) {
+          candidate = summary.startSequence - 1;
+        }
+      }
+      nextProcessed = candidate < 0 ? 0 : candidate;
+    }
+
+    if (!coreInvalidated &&
+        affectedSummaries.isEmpty &&
+        affectedFacts.isEmpty &&
+        nextProcessed == prevProcessed) {
+      return MemoryRollbackResult(
+        previousProcessedSequence: prevProcessed,
+        newProcessedSequence: nextProcessed,
+      );
+    }
+
+    factList.removeWhere((f) => f.sourceSequence >= fromSequence);
+    summaryList.removeWhere((s) => s.endSequence >= fromSequence);
+    if (prevState != null) {
+      _states[chatId] = ChatMemoryStateModel(
+        chatId: chatId,
+        coreMemory: coreInvalidated ? '' : prevState.coreMemory,
+        lastProcessedSequence: nextProcessed,
+        updatedAt: DateTime.now(),
+      );
+    }
+
+    _notify(chatId);
+    return MemoryRollbackResult(
+      factsRemoved: affectedFacts.length,
+      summariesRemoved: affectedSummaries.length,
+      coreMemoryCleared: coreInvalidated,
+      previousProcessedSequence: prevProcessed,
+      newProcessedSequence: nextProcessed,
+    );
   }
 
   @override

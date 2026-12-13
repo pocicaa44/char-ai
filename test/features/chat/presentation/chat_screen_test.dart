@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -962,6 +963,361 @@ void main() {
         expect(persisted, hasLength(1));
         expect(persisted.single.role, ChatRole.assistant);
         expect(persisted.single.content, 'Hello Dewanto, I am Aria!');
+      },
+    );
+
+    testWidgets(
+      'long-pressing a user message edits it, truncates subsequent messages, and regenerates AI response; assistant messages cannot be edited',
+      (WidgetTester tester) async {
+        final aria = makeAria();
+        final session = ChatSession(
+          id: 'chat-edit-flow',
+          characterId: aria.id,
+          title: aria.name,
+          createdAt: fixedTime,
+          updatedAt: fixedTime,
+        );
+        final characterRepo = FakeCharacterRepository(
+          initialCharacters: <CharacterModel>[aria],
+        );
+        final userProfileRepo = FakeUserProfileRepository(
+          initialProfile: makeUserProfile(),
+        );
+        final chatRepo = FakeChatRepository(
+          initialSessions: <String, ChatSession>{aria.id: session},
+          initialMessages: <String, List<ChatMessageModel>>{
+            session.id: <ChatMessageModel>[
+              ChatMessageModel(
+                id: 'm1',
+                chatId: session.id,
+                role: ChatRole.assistant,
+                content: 'Hello Dewanto, I am Aria!',
+                createdAt: fixedTime,
+                sequence: 1,
+              ),
+              ChatMessageModel(
+                id: 'm2',
+                chatId: session.id,
+                role: ChatRole.user,
+                content: 'Original question about Mars',
+                createdAt: fixedTime.add(const Duration(seconds: 5)),
+                sequence: 2,
+              ),
+              ChatMessageModel(
+                id: 'm3',
+                chatId: session.id,
+                role: ChatRole.assistant,
+                content: 'Mars is the red planet.',
+                createdAt: fixedTime.add(const Duration(seconds: 10)),
+                sequence: 3,
+              ),
+              ChatMessageModel(
+                id: 'm4',
+                chatId: session.id,
+                role: ChatRole.user,
+                content: 'Follow-up about Martian moons',
+                createdAt: fixedTime.add(const Duration(seconds: 15)),
+                sequence: 4,
+              ),
+              ChatMessageModel(
+                id: 'm5',
+                chatId: session.id,
+                role: ChatRole.assistant,
+                content: 'Phobos and Deimos orbit Mars.',
+                createdAt: fixedTime.add(const Duration(seconds: 20)),
+                sequence: 5,
+              ),
+            ],
+          },
+        );
+        final settingsRepo = FakeSettingsRepository(
+          initialSettings: configuredSettings,
+        );
+        final recordedBodies = <Map<String, dynamic>>[];
+        final apiService = ApiService(
+          clientFactory: () => FakeHttpClient((request) async {
+            final body = jsonDecode(
+              (request as http.Request).body,
+            ) as Map<String, dynamic>;
+            recordedBodies.add(body);
+            return http.StreamedResponse(
+              Stream<List<int>>.fromIterable(<List<int>>[
+                sseDeltaBytes('Europa has a vast subsurface ocean.'),
+                sseDoneBytes(),
+              ]),
+              200,
+              headers: const <String, String>{
+                'content-type': 'text/event-stream; charset=utf-8',
+              },
+            );
+          }),
+        );
+
+        addTearDown(() {
+          apiService.dispose();
+          characterRepo.dispose();
+          userProfileRepo.dispose();
+          chatRepo.dispose();
+          settingsRepo.dispose();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              characterRepositoryProvider.overrideWithValue(characterRepo),
+              userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
+              chatRepositoryProvider.overrideWithValue(chatRepo),
+              settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
+              apiServiceProvider.overrideWithValue(apiService),
+            ],
+            child: MaterialApp(home: ChatScreen(characterId: aria.id)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Long-pressing an assistant message must NOT open the edit dialog.
+        await tester.longPress(find.text('Mars is the red planet.'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('edit_message_dialog')), findsNothing);
+
+        // 2. Long-pressing a user message opens the pre-filled edit dialog.
+        await tester.longPress(find.text('Original question about Mars'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('edit_message_dialog')), findsOneWidget);
+
+        final editField = tester.widget<TextField>(
+          find.byKey(const Key('edit_message_text_field')),
+        );
+        expect(editField.controller?.text, 'Original question about Mars');
+
+        // 3. Save is disabled when text is unchanged or blank.
+        await tester.tap(find.byKey(const Key('edit_message_save_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('edit_message_dialog')), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const Key('edit_message_text_field')),
+          '   ',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('edit_message_save_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('edit_message_dialog')), findsOneWidget);
+
+        // 4. Enter updated text and save -> truncates m3..m5 and streams new reply.
+        await tester.enterText(
+          find.byKey(const Key('edit_message_text_field')),
+          'Tell me about Europa instead',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('edit_message_save_button')));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('edit_message_dialog')), findsNothing);
+        expect(find.text('Tell me about Europa instead'), findsOneWidget);
+        expect(
+          find.text('Europa has a vast subsurface ocean.'),
+          findsOneWidget,
+        );
+        expect(find.text('Original question about Mars'), findsNothing);
+        expect(find.text('Mars is the red planet.'), findsNothing);
+        expect(find.text('Follow-up about Martian moons'), findsNothing);
+        expect(find.text('Phobos and Deimos orbit Mars.'), findsNothing);
+
+        // Verify persisted timeline and API payload context.
+        final persisted = await chatRepo.getMessages(session.id);
+        expect(persisted, hasLength(3));
+        expect(persisted[0].id, 'm1');
+        expect(persisted[1].id, 'm2');
+        expect(persisted[1].content, 'Tell me about Europa instead');
+        expect(persisted[2].role, ChatRole.assistant);
+        expect(persisted[2].content, 'Europa has a vast subsurface ocean.');
+
+        expect(recordedBodies, hasLength(1));
+        final sentMessages = (recordedBodies.single['messages'] as List)
+            .cast<Map<String, dynamic>>();
+        expect(sentMessages.last['content'], 'Tell me about Europa instead');
+        expect(
+          sentMessages.any((m) => (m['content'] as String).contains('Phobos')),
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'long-pressing a user message is blocked while AI response is streaming',
+      (WidgetTester tester) async {
+        final aria = makeAria();
+        final characterRepo = FakeCharacterRepository(
+          initialCharacters: <CharacterModel>[aria],
+        );
+        final userProfileRepo = FakeUserProfileRepository(
+          initialProfile: makeUserProfile(),
+        );
+        final chatRepo = FakeChatRepository();
+        final settingsRepo = FakeSettingsRepository(
+          initialSettings: configuredSettings,
+        );
+        final bodyController = StreamController<List<int>>();
+        final apiService = ApiService(
+          clientFactory: () => FakeHttpClient((request) async {
+            return http.StreamedResponse(
+              bodyController.stream,
+              200,
+              headers: const <String, String>{
+                'content-type': 'text/event-stream',
+              },
+            );
+          }),
+        );
+
+        addTearDown(() async {
+          if (!bodyController.isClosed) {
+            await bodyController.close();
+          }
+          apiService.dispose();
+          characterRepo.dispose();
+          userProfileRepo.dispose();
+          chatRepo.dispose();
+          settingsRepo.dispose();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              characterRepositoryProvider.overrideWithValue(characterRepo),
+              userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
+              chatRepositoryProvider.overrideWithValue(chatRepo),
+              settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
+              apiServiceProvider.overrideWithValue(apiService),
+            ],
+            child: MaterialApp(home: ChatScreen(characterId: aria.id)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('chat_input_field')),
+          'Streaming test prompt',
+        );
+        await tester.tap(find.byKey(const Key('chat_send_button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.byKey(const Key('chat_streaming_bubble')), findsOneWidget);
+
+        await tester.longPress(find.text('Streaming test prompt'));
+        await tester.pump();
+        expect(find.byKey(const Key('edit_message_dialog')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'editing a user message with missing API key preserves history without truncating',
+      (WidgetTester tester) async {
+        final aria = makeAria();
+        final session = ChatSession(
+          id: 'chat-edit-unconfigured',
+          characterId: aria.id,
+          title: aria.name,
+          createdAt: fixedTime,
+          updatedAt: fixedTime,
+        );
+        final characterRepo = FakeCharacterRepository(
+          initialCharacters: <CharacterModel>[aria],
+        );
+        final userProfileRepo = FakeUserProfileRepository(
+          initialProfile: makeUserProfile(),
+        );
+        final chatRepo = FakeChatRepository(
+          initialSessions: <String, ChatSession>{aria.id: session},
+          initialMessages: <String, List<ChatMessageModel>>{
+            session.id: <ChatMessageModel>[
+              ChatMessageModel(
+                id: 'm1',
+                chatId: session.id,
+                role: ChatRole.user,
+                content: 'Keep this message safe',
+                createdAt: fixedTime,
+                sequence: 1,
+              ),
+              ChatMessageModel(
+                id: 'm2',
+                chatId: session.id,
+                role: ChatRole.assistant,
+                content: 'Keep this reply safe too',
+                createdAt: fixedTime.add(const Duration(seconds: 5)),
+                sequence: 2,
+              ),
+            ],
+          },
+        );
+        final settingsRepo = FakeSettingsRepository(
+          initialSettings: const RouterSettingsModel(
+            baseUrl: AppConstants.defaultBaseUrl,
+            apiKey: '',
+            modelId: AppConstants.defaultModelId,
+          ),
+        );
+        final apiService = ApiService(
+          clientFactory: () => FakeHttpClient((_) async {
+            fail('API should not be called when API Key is missing');
+          }),
+        );
+
+        addTearDown(() {
+          apiService.dispose();
+          characterRepo.dispose();
+          userProfileRepo.dispose();
+          chatRepo.dispose();
+          settingsRepo.dispose();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              characterRepositoryProvider.overrideWithValue(characterRepo),
+              userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
+              chatRepositoryProvider.overrideWithValue(chatRepo),
+              settingsRepositoryProvider.overrideWithValue(settingsRepo),
+              memoryRepositoryProvider.overrideWithValue(
+                FakeMemoryRepository(),
+              ),
+              apiServiceProvider.overrideWithValue(apiService),
+            ],
+            child: MaterialApp(home: ChatScreen(characterId: aria.id)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.longPress(find.text('Keep this message safe'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('edit_message_text_field')),
+          'Attempted edit while unconfigured',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('edit_message_save_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('chat_error_banner')), findsOneWidget);
+        expect(
+          find.byKey(const Key('chat_open_settings_button')),
+          findsOneWidget,
+        );
+
+        final persisted = await chatRepo.getMessages(session.id);
+        expect(persisted, hasLength(2));
+        expect(persisted[0].content, 'Keep this message safe');
+        expect(persisted[1].content, 'Keep this reply safe too');
       },
     );
   });

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -71,6 +72,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         .sendMessage(text);
     if (sent && mounted) {
       _textController.clear();
+      _scrollToBottom();
+    }
+  }
+
+  Future<void> _showEditMessageDialog(ChatMessageModel message) async {
+    if (!message.isUser) {
+      return;
+    }
+    final currentState = ref.read(chatControllerProvider(widget.characterId));
+    if (currentState.isStreaming || currentState.isInitializing) {
+      return;
+    }
+
+    HapticFeedback.selectionClick();
+    final strings = ref.read(appStringsProvider);
+    final updatedText = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) =>
+          _EditMessageDialog(initialText: message.content, strings: strings),
+    );
+
+    if (updatedText == null || !mounted) {
+      return;
+    }
+
+    final updated = await ref
+        .read(chatControllerProvider(widget.characterId).notifier)
+        .editUserMessageAndRegenerate(
+          messageId: message.id,
+          newContent: updatedText,
+        );
+    if (updated && mounted) {
       _scrollToBottom();
     }
   }
@@ -407,6 +440,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 content: message.content,
                                 characterName: character.name,
                                 characterAvatarPath: character.avatarPath,
+                                onLongPress: message.isUser && !isStreaming
+                                    ? () => _showEditMessageDialog(message)
+                                    : null,
                               );
                             }
                             return _ChatStreamingBubble(
@@ -597,6 +633,160 @@ class _ChatStreamingBubble extends ConsumerWidget {
       characterAvatarPath: characterAvatarPath,
       isStreaming: true,
       isAwaitingFirstToken: streaming.isAwaitingFirstToken,
+    );
+  }
+}
+
+class _EditMessageDialog extends StatefulWidget {
+  const _EditMessageDialog({required this.initialText, required this.strings});
+
+  final String initialText;
+  final AppStrings strings;
+
+  @override
+  State<_EditMessageDialog> createState() => _EditMessageDialogState();
+}
+
+class _EditMessageDialogState extends State<_EditMessageDialog> {
+  late final TextEditingController _controller;
+  late final String _originalTrimmed;
+
+  @override
+  void initState() {
+    super.initState();
+    _originalTrimmed = widget.initialText.trim();
+    _controller = TextEditingController(text: widget.initialText)
+      ..selection = TextSelection.collapsed(offset: widget.initialText.length);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.brutal;
+    final innerRadius = BorderRadius.circular(
+      BrutalConstants.rBrutal - BrutalConstants.bHeavy,
+    );
+
+    return Dialog(
+      key: const Key('edit_message_dialog'),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: Padding(
+        padding: const EdgeInsets.only(right: 6, bottom: 6),
+        child: BrutalSurface(
+          borderWidth: BrutalConstants.bHeavy,
+          shadowOffset: BrutalConstants.sLg,
+          child: ClipRRect(
+            borderRadius: innerRadius,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
+                  decoration: BoxDecoration(
+                    color: tokens.accentYellow,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: tokens.inkBorder,
+                        width: BrutalConstants.bStandard,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.edit_rounded,
+                        size: 20,
+                        color: tokens.onAccentInk,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          widget.strings.editMessageTitle,
+                          style: BrutalTypography.cardTitle(tokens.onAccentInk)
+                              .copyWith(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        TextField(
+                          key: const Key('edit_message_text_field'),
+                          controller: _controller,
+                          autofocus: true,
+                          minLines: 2,
+                          maxLines: 6,
+                          textCapitalization: TextCapitalization.sentences,
+                          textInputAction: TextInputAction.newline,
+                          decoration: InputDecoration(
+                            hintText: widget.strings.editMessageHint,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          widget.strings.editMessageTruncateWarning,
+                          style: BrutalTypography.captionMeta(tokens.inkMuted),
+                        ),
+                        const SizedBox(height: 18),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _controller,
+                          builder: (context, value, _) {
+                            final trimmed = value.text.trim();
+                            final canSave =
+                                trimmed.isNotEmpty &&
+                                trimmed != _originalTrimmed;
+                            return Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              alignment: WrapAlignment.end,
+                              children: <Widget>[
+                                BrutalButton(
+                                  key: const Key('edit_message_cancel_button'),
+                                  label: widget.strings.cancel,
+                                  variant: BrutalButtonVariant.surface,
+                                  haptic: BrutalHaptic.selection,
+                                  onPressed: () => Navigator.of(context).pop(),
+                                ),
+                                BrutalButton(
+                                  key: const Key('edit_message_save_button'),
+                                  label: widget.strings.saveAndSend,
+                                  icon: Icons.send_rounded,
+                                  variant: BrutalButtonVariant.primary,
+                                  onPressed: canSave
+                                      ? () => Navigator.of(context).pop(trimmed)
+                                      : null,
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

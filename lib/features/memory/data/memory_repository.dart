@@ -396,6 +396,116 @@ class MemoryRepository {
     });
   }
 
+  /// Rolls back any stored memory records derived from messages at or after
+  /// [fromSequence] (rolling summaries whose `endSequence >= fromSequence`,
+  /// extracted facts whose `sourceSequence >= fromSequence` plus their FTS5
+  /// rows, and Core Memory if [fromSequence] falls within the compressed core
+  /// window). Manual facts (`sourceSequence == 0`) are preserved.
+  Future<MemoryRollbackResult> rollbackFromSequence({
+    required String chatId,
+    required int fromSequence,
+  }) {
+    if (fromSequence <= 0) {
+      return Future<MemoryRollbackResult>.value(MemoryRollbackResult.none);
+    }
+
+    return _db.transaction(() async {
+      final stateRow = await (_db.select(
+        _db.chatMemoryStates,
+      )..where((t) => t.chatId.equals(chatId))).getSingleOrNull();
+      final existingSummaries = await getSummaries(chatId);
+
+      final prevProcessed = stateRow?.lastProcessedSequence ?? 0;
+      final existingCore = stateRow?.coreMemory.trim() ?? '';
+      final coreCoveredThrough = existingCore.isEmpty
+          ? 0
+          : (existingSummaries.isNotEmpty
+                ? existingSummaries
+                          .map((s) => s.startSequence)
+                          .reduce((a, b) => a < b ? a : b) -
+                      1
+                : prevProcessed);
+      final coreInvalidated =
+          existingCore.isNotEmpty && fromSequence <= coreCoveredThrough;
+
+      final affectedSummaries = existingSummaries
+          .where((s) => s.endSequence >= fromSequence)
+          .toList(growable: false);
+
+      final affectedFacts =
+          await (_db.select(_db.memoryFacts)..where(
+                (t) =>
+                    t.chatId.equals(chatId) &
+                    t.sourceSequence.isBiggerOrEqualValue(fromSequence),
+              ))
+              .get();
+
+      final int nextProcessed;
+      if (coreInvalidated) {
+        nextProcessed = 0;
+      } else if (prevProcessed < fromSequence) {
+        nextProcessed = prevProcessed;
+      } else {
+        var candidate = fromSequence - 1;
+        for (final summary in affectedSummaries) {
+          if (summary.startSequence - 1 < candidate) {
+            candidate = summary.startSequence - 1;
+          }
+        }
+        nextProcessed = candidate < 0 ? 0 : candidate;
+      }
+
+      if (!coreInvalidated &&
+          affectedSummaries.isEmpty &&
+          affectedFacts.isEmpty &&
+          nextProcessed == prevProcessed) {
+        return MemoryRollbackResult(
+          previousProcessedSequence: prevProcessed,
+          newProcessedSequence: nextProcessed,
+        );
+      }
+
+      if (affectedFacts.isNotEmpty) {
+        final factIds = affectedFacts.map((f) => f.id).toList(growable: false);
+        await (_db.delete(
+          _db.memoryFacts,
+        )..where((t) => t.chatId.equals(chatId) & t.id.isIn(factIds))).go();
+        for (final factId in factIds) {
+          await _db.deleteMemoryFtsFact(factId);
+        }
+      }
+
+      if (affectedSummaries.isNotEmpty) {
+        final summaryIds = affectedSummaries
+            .map((s) => s.id)
+            .toList(growable: false);
+        await (_db.delete(
+          _db.memorySummaries,
+        )..where((t) => t.chatId.equals(chatId) & t.id.isIn(summaryIds))).go();
+      }
+
+      if (stateRow != null) {
+        await (_db.update(
+          _db.chatMemoryStates,
+        )..where((t) => t.chatId.equals(chatId))).write(
+          ChatMemoryStatesCompanion(
+            coreMemory: Value(coreInvalidated ? '' : stateRow.coreMemory),
+            lastProcessedSequence: Value(nextProcessed),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+      }
+
+      return MemoryRollbackResult(
+        factsRemoved: affectedFacts.length,
+        summariesRemoved: affectedSummaries.length,
+        coreMemoryCleared: coreInvalidated,
+        previousProcessedSequence: prevProcessed,
+        newProcessedSequence: nextProcessed,
+      );
+    });
+  }
+
   /// Clears all Long-Term Memory data (facts, FTS5 index, rolling summaries,
   /// and core memory state) for [chatId].
   Future<void> clearMemoryForChat(String chatId) {

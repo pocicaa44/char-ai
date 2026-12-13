@@ -20,6 +20,7 @@ class MessageBubble extends StatelessWidget {
     this.characterAvatarPath,
     this.isStreaming = false,
     this.isAwaitingFirstToken = false,
+    this.onLongPress,
   });
 
   final ChatRole role;
@@ -28,6 +29,7 @@ class MessageBubble extends StatelessWidget {
   final String? characterAvatarPath;
   final bool isStreaming;
   final bool isAwaitingFirstToken;
+  final VoidCallback? onLongPress;
 
   static const int _maxCacheEntries = 128;
   static final Map<String, List<ChatTextSegment>> _typographyCache =
@@ -143,39 +145,46 @@ class MessageBubble extends StatelessWidget {
 
     if (isUser) {
       final userBaseStyle = BrutalTypography.bodyChat(tokens.onAccentInk);
+      Widget bubble = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+        decoration: BoxDecoration(
+          color: tokens.accentYellow,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(BrutalConstants.rBrutal),
+            topRight: Radius.circular(BrutalConstants.rBrutal),
+            bottomLeft: Radius.circular(BrutalConstants.rBrutal),
+            bottomRight: Radius.circular(2),
+          ),
+          border: Border.all(
+            color: tokens.inkBorder,
+            width: BrutalConstants.bStandard,
+          ),
+          boxShadow: tokens.hardShadow(BrutalConstants.sMd),
+        ),
+        child: Text.rich(
+          TextSpan(
+            style: userBaseStyle,
+            children: _buildTypographySpans(
+              text: displayContent,
+              baseStyle: userBaseStyle,
+              italicColor: tokens.userItalicInk,
+            ),
+          ),
+        ),
+      );
+
+      if (onLongPress != null) {
+        bubble = GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: onLongPress,
+          child: bubble,
+        );
+      }
+
       return RepaintBoundary(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(48, 6, 16, 10),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-              decoration: BoxDecoration(
-                color: tokens.accentYellow,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(BrutalConstants.rBrutal),
-                  topRight: Radius.circular(BrutalConstants.rBrutal),
-                  bottomLeft: Radius.circular(BrutalConstants.rBrutal),
-                  bottomRight: Radius.circular(2),
-                ),
-                border: Border.all(
-                  color: tokens.inkBorder,
-                  width: BrutalConstants.bStandard,
-                ),
-                boxShadow: tokens.hardShadow(BrutalConstants.sMd),
-              ),
-              child: Text.rich(
-                TextSpan(
-                  style: userBaseStyle,
-                  children: _buildTypographySpans(
-                    text: displayContent,
-                    baseStyle: userBaseStyle,
-                    italicColor: tokens.userItalicInk,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          child: Align(alignment: Alignment.centerRight, child: bubble),
         ),
       );
     }

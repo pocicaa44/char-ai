@@ -134,6 +134,7 @@ class ChatController extends Notifier<ChatUiState> {
   bool _isSubmitting = false;
   bool _isStopping = false;
   bool _isFinalizingStream = false;
+  bool _pendingMemoryResync = false;
   int _initGeneration = 0;
   int _chatEpoch = 0;
   int _activeStreamRunId = 0;
@@ -199,6 +200,7 @@ class ChatController extends Notifier<ChatUiState> {
     _isSubmitting = false;
     _isStopping = false;
     _isFinalizingStream = false;
+    _pendingMemoryResync = false;
     final generation = ++_initGeneration;
     _chatEpoch++;
     _activeStreamRunId++;
@@ -663,6 +665,161 @@ class ChatController extends Notifier<ChatUiState> {
     }
   }
 
+  /// Updates a user-sent message, truncates all subsequent messages, rolls back
+  /// any stored memory entries tied to the edited/deleted conversation branch,
+  /// and immediately triggers a fresh AI response.
+  ///
+  /// Returns `false` if validation fails, the message is not user-authored,
+  /// streaming is active, or API settings are unconfigured (leaving history
+  /// untouched).
+  Future<bool> editUserMessageAndRegenerate({
+    required String messageId,
+    required String newContent,
+  }) async {
+    await _ensureInitialized();
+    if (_isDisposed ||
+        state.isInitializing ||
+        state.isStreaming ||
+        _isSubmitting) {
+      return false;
+    }
+
+    final trimmed = newContent.trim();
+    if (trimmed.isEmpty) {
+      return false;
+    }
+
+    final character = state.character;
+    final session = state.session;
+    if (character == null || session == null) {
+      return false;
+    }
+
+    _isSubmitting = true;
+    final epoch = _chatEpoch;
+    var editPersisted = false;
+
+    try {
+      final settingsFuture = ref.read(settingsRepositoryProvider).getSettings();
+      final userProfileFuture = ref
+          .read(userProfileRepositoryProvider)
+          .getProfile();
+      final settings = await settingsFuture;
+      if (_isDisposed || epoch != _chatEpoch) {
+        return false;
+      }
+
+      // Validate API config before mutating or truncating saved messages.
+      final configError = _validateSettingsConfig(settings);
+      if (configError != null) {
+        state = state.copyWith(
+          errorMessage: configError,
+          isMissingConfigError: true,
+          isAuthError: false,
+        );
+        return false;
+      }
+
+      final characterRepo = ref.read(characterRepositoryProvider);
+      final chatRepo = ref.read(chatRepositoryProvider);
+
+      final latestCharacter = await characterRepo.getCharacterById(characterId);
+      final userProfile = await userProfileFuture;
+      if (_isDisposed || epoch != _chatEpoch) {
+        return false;
+      }
+      if (latestCharacter == null) {
+        state = state.copyWith(
+          clearCharacter: true,
+          clearSession: true,
+          messages: const <ChatMessageModel>[],
+          isStreaming: false,
+          isAwaitingFirstToken: false,
+          streamingText: '',
+          clearError: true,
+        );
+        return false;
+      }
+
+      final existingMessages = await chatRepo.getMessages(session.id);
+      if (_isDisposed || epoch != _chatEpoch) {
+        return false;
+      }
+
+      ChatMessageModel? target;
+      for (final msg in existingMessages) {
+        if (msg.id == messageId) {
+          target = msg;
+          break;
+        }
+      }
+      if (target == null ||
+          !target.isUser ||
+          target.content.trim() == trimmed) {
+        return false;
+      }
+
+      _invalidateMemoryJobs(session.id);
+
+      final edited = await chatRepo.editUserMessageAndTruncateAfter(
+        chatId: session.id,
+        messageId: messageId,
+        newContent: trimmed,
+      );
+      editPersisted = true;
+      if (_isDisposed || epoch != _chatEpoch) {
+        return true;
+      }
+
+      final rollback = await _rollbackMemorySafely(
+        chatId: session.id,
+        fromSequence: edited.sequence,
+      );
+      if (rollback.didRollback) {
+        _pendingMemoryResync = true;
+      }
+      if (_isDisposed || epoch != _chatEpoch) {
+        return true;
+      }
+
+      final history = await chatRepo.getMessages(session.id);
+      if (_isDisposed || epoch != _chatEpoch) {
+        return true;
+      }
+
+      state = state.copyWith(
+        character: latestCharacter,
+        messages: history,
+        clearError: true,
+      );
+
+      await _startStreamingReply(
+        character: latestCharacter,
+        session: session,
+        settings: settings,
+        userProfile: userProfile,
+        history: history,
+        epoch: epoch,
+      );
+      return true;
+    } catch (error) {
+      if (!_isDisposed && epoch == _chatEpoch) {
+        final described = _describeError(error);
+        state = state.copyWith(
+          isStreaming: false,
+          isAwaitingFirstToken: false,
+          streamingText: '',
+          errorMessage: described.message,
+          isMissingConfigError: described.isMissingConfig,
+          isAuthError: described.isAuthError,
+        );
+      }
+      return editPersisted;
+    } finally {
+      _isSubmitting = false;
+    }
+  }
+
   /// Cancels any active stream, clears all messages in the session, and
   /// re-inserts the character's formatted `firstMessage` when non-empty.
   Future<void> resetChat() async {
@@ -674,6 +831,7 @@ class ChatController extends Notifier<ChatUiState> {
     final resetEpoch = ++_chatEpoch;
     _activeStreamRunId++;
     _isFinalizingStream = false;
+    _pendingMemoryResync = false;
     _cancelStreamFlushTimer();
     final sub = _sseSubscription;
     _sseSubscription = null;
@@ -1009,11 +1167,14 @@ class ChatController extends Notifier<ChatUiState> {
               isAwaitingFirstToken: false,
               streamingText: '',
             );
+            final forceMemoryResync = _pendingMemoryResync;
+            _pendingMemoryResync = false;
             _scheduleBackgroundMemoryUpdate(
               session: session,
               character: character,
               userProfile: userProfile,
               settings: settings,
+              force: forceMemoryResync,
             );
           } else {
             state = state.copyWith(
@@ -1176,11 +1337,25 @@ class ChatController extends Notifier<ChatUiState> {
     }
   }
 
+  Future<MemoryRollbackResult> _rollbackMemorySafely({
+    required String chatId,
+    required int fromSequence,
+  }) async {
+    try {
+      return await ref
+          .read(memoryRepositoryProvider)
+          .rollbackFromSequence(chatId: chatId, fromSequence: fromSequence);
+    } catch (_) {
+      return MemoryRollbackResult.none;
+    }
+  }
+
   void _scheduleBackgroundMemoryUpdate({
     required ChatSession session,
     required CharacterModel character,
     required UserProfileModel userProfile,
     required RouterSettingsModel settings,
+    bool force = false,
   }) {
     if (!settings.longTermMemoryEnabled || !settings.isConfigured) {
       return;
@@ -1193,6 +1368,7 @@ class ChatController extends Notifier<ChatUiState> {
           character: character,
           userProfile: userProfile,
           settings: settings,
+          force: force,
         ),
       );
     } catch (_) {

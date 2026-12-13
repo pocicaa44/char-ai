@@ -238,6 +238,32 @@ class InjectedMemoryContext {
   );
 }
 
+/// Summary of memory records rolled back when a conversation branch is edited
+/// or truncated from a given message sequence.
+class MemoryRollbackResult {
+  const MemoryRollbackResult({
+    this.factsRemoved = 0,
+    this.summariesRemoved = 0,
+    this.coreMemoryCleared = false,
+    this.previousProcessedSequence = 0,
+    this.newProcessedSequence = 0,
+  });
+
+  static const MemoryRollbackResult none = MemoryRollbackResult();
+
+  final int factsRemoved;
+  final int summariesRemoved;
+  final bool coreMemoryCleared;
+  final int previousProcessedSequence;
+  final int newProcessedSequence;
+
+  bool get didRollback =>
+      factsRemoved > 0 ||
+      summariesRemoved > 0 ||
+      coreMemoryCleared ||
+      newProcessedSequence < previousProcessedSequence;
+}
+
 /// Parsed output from a single background Fact Extraction + Rolling Summary job.
 class MemoryExtractionOutput {
   const MemoryExtractionOutput({

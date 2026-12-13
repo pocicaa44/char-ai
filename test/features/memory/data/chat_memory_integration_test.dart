@@ -196,4 +196,212 @@ void main() {
       10,
     );
   });
+
+  test('editing a previously memory-processed user message rolls back stale memory before regenerating and re-syncs memory with updated branch', () async {
+    final rina = CharacterModel(
+      id: 'char-rina-edit',
+      name: 'Rina',
+      personality: 'Hangat dan santai.',
+      language: 'id',
+      createdAt: fixedTime,
+      updatedAt: fixedTime,
+    );
+    final profile = UserProfileModel(
+      id: 1,
+      name: 'Dewanto',
+      updatedAt: fixedTime,
+    );
+
+    final characterRepo = FakeCharacterRepository(
+      initialCharacters: <CharacterModel>[rina],
+    );
+    final userProfileRepo = FakeUserProfileRepository(initialProfile: profile);
+    final chatRepo = FakeChatRepository();
+    final memoryRepo = FakeMemoryRepository();
+    final settingsRepo = FakeSettingsRepository(
+      initialSettings: const RouterSettingsModel(
+        baseUrl: AppConstants.defaultBaseUrl,
+        apiKey: 'secret-key',
+        modelId: 'gpt-4o',
+        memoryModelId: 'gpt-4o-mini',
+        appLanguage: 'id',
+        tokenCompression: 'balanced',
+        longTermMemoryEnabled: true,
+      ),
+    );
+
+    final session = await chatRepo.getOrCreateChatForCharacter(
+      rina,
+      userProfile: profile,
+    );
+
+    // Populate 6 messages (seq 1..6), where seq 3 is the user message we will edit.
+    await chatRepo.addMessage(
+      chatId: session.id,
+      role: ChatRole.user,
+      content: 'Halo Rina!',
+    );
+    await chatRepo.addMessage(
+      chatId: session.id,
+      role: ChatRole.assistant,
+      content: 'Halo Dewanto!',
+    );
+    final targetUserMsg = await chatRepo.addMessage(
+      chatId: session.id,
+      role: ChatRole.user,
+      content: 'Aku tinggal di Tokyo dan suka sushi.',
+    );
+    await chatRepo.addMessage(
+      chatId: session.id,
+      role: ChatRole.assistant,
+      content: 'Wah seru banget di Tokyo!',
+    );
+    await chatRepo.addMessage(
+      chatId: session.id,
+      role: ChatRole.user,
+      content: 'Iya, nanti kita jalan ke Shibuya.',
+    );
+    await chatRepo.addMessage(
+      chatId: session.id,
+      role: ChatRole.assistant,
+      content: 'Siap, ayo ke Shibuya!',
+    );
+
+    // Commit memory for turns 1..6 (including stale Tokyo fact) + 1 manual fact.
+    await memoryRepo.addManualFact(
+      chatId: session.id,
+      content: 'User suka kopi hitam.',
+    );
+    await memoryRepo.saveExtractionBatch(
+      chatId: session.id,
+      newFacts: const <String>['User tinggal di Tokyo dan suka sushi.'],
+      rollingSummary:
+          'Dewanto cerita ia tinggal di Tokyo dan ingin ke Shibuya.',
+      startSequence: 1,
+      endSequence: 6,
+    );
+
+    final recordedPayloads = <Map<String, dynamic>>[];
+    final resyncDone = Completer<void>();
+
+    final apiService = ApiService(
+      clientFactory: () => FakeHttpClient((request) async {
+        final body =
+            jsonDecode((request as http.Request).body) as Map<String, dynamic>;
+        recordedPayloads.add(body);
+
+        if (body['stream'] == true) {
+          return http.StreamedResponse(
+            Stream<List<int>>.fromIterable(<List<int>>[
+              sseDeltaBytes('Wah asyik banget tinggal di Bali!'),
+              sseDoneBytes(),
+            ]),
+            200,
+            headers: const <String, String>{
+              'content-type': 'text/event-stream; charset=utf-8',
+            },
+          );
+        }
+
+        if (!resyncDone.isCompleted) {
+          resyncDone.complete();
+        }
+        final jsonReply = jsonEncode(<String, dynamic>{
+          'choices': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'message': <String, dynamic>{
+                'role': 'assistant',
+                'content': 'FACTS:\n- User tinggal di Bali dan suka kopi.\nSUMMARY:\nDewanto bercerita bahwa ia tinggal di Bali.',
+              },
+            },
+          ],
+        });
+        return http.StreamedResponse(
+          Stream<List<int>>.value(utf8.encode(jsonReply)),
+          200,
+          headers: const <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        characterRepositoryProvider.overrideWithValue(characterRepo),
+        userProfileRepositoryProvider.overrideWithValue(userProfileRepo),
+        chatRepositoryProvider.overrideWithValue(chatRepo),
+        memoryRepositoryProvider.overrideWithValue(memoryRepo),
+        settingsRepositoryProvider.overrideWithValue(settingsRepo),
+        apiServiceProvider.overrideWithValue(apiService),
+      ],
+    );
+
+    addTearDown(() {
+      container.dispose();
+      apiService.dispose();
+      characterRepo.dispose();
+      userProfileRepo.dispose();
+      chatRepo.dispose();
+      memoryRepo.dispose();
+      settingsRepo.dispose();
+    });
+
+    final provider = chatControllerProvider(rina.id);
+    final sub = container.listen(provider, (_, _) {});
+    addTearDown(sub.close);
+
+    final controller = container.read(provider.notifier);
+    final updated = await controller.editUserMessageAndRegenerate(
+      messageId: targetUserMsg.id,
+      newContent: 'Aku tinggal di Bali dan suka kopi hitam.',
+    );
+    expect(updated, isTrue);
+
+    await resyncDone.future.timeout(const Duration(seconds: 5));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    // 1. Verify regenerated chat payload did NOT contain stale Tokyo/Shibuya memory or truncated turns.
+    expect(recordedPayloads, hasLength(2));
+    final chatReq = recordedPayloads[0];
+    final chatMessages = (chatReq['messages'] as List)
+        .cast<Map<String, dynamic>>();
+    final systemPrompt = chatMessages.first['content'] as String;
+    expect(systemPrompt, isNot(contains('Tokyo')));
+    expect(systemPrompt, isNot(contains('Shibuya')));
+    expect(systemPrompt, contains('[Memory: User suka kopi hitam.]'));
+    expect(
+      chatMessages.map((m) => m['content']).toList(),
+      contains('Aku tinggal di Bali dan suka kopi hitam.'),
+    );
+    expect(
+      chatMessages.any((m) => (m['content'] as String).contains('Shibuya')),
+      isFalse,
+    );
+
+    // 2. Verify persisted messages were truncated and contain the regenerated reply.
+    final finalMessages = await chatRepo.getMessages(session.id);
+    expect(finalMessages, hasLength(4));
+    expect(finalMessages[2].id, targetUserMsg.id);
+    expect(
+      finalMessages[2].content,
+      'Aku tinggal di Bali dan suka kopi hitam.',
+    );
+    expect(finalMessages[3].role, ChatRole.assistant);
+    expect(finalMessages[3].content, 'Wah asyik banget tinggal di Bali!');
+
+    // 3. Verify background memory re-synced with the new Bali branch and removed Tokyo.
+    final factsAfter = await memoryRepo.getFacts(session.id);
+    expect(factsAfter.any((f) => f.content.contains('Tokyo')), isFalse);
+    expect(
+      factsAfter.any((f) => f.content == 'User tinggal di Bali dan suka kopi.'),
+      isTrue,
+    );
+    expect(factsAfter.any((f) => f.content == 'User suka kopi hitam.'), isTrue);
+    final summariesAfter = await memoryRepo.getSummaries(session.id);
+    expect(summariesAfter, hasLength(1));
+    expect(summariesAfter.single.summary, contains('Bali'));
+    expect(
+      (await memoryRepo.getMemoryState(session.id)).lastProcessedSequence,
+      4,
+    );
+  });
 }

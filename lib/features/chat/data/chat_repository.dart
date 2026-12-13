@@ -160,6 +160,55 @@ class ChatRepository {
     });
   }
 
+  /// Transactionally updates a user-authored message's content and deletes all
+  /// subsequent messages (`sequence > target.sequence`) in [chatId].
+  ///
+  /// Throws [ArgumentError] if [newContent] is blank, or [StateError] if the
+  /// message does not exist in [chatId] or is not authored by the user.
+  Future<ChatMessageModel> editUserMessageAndTruncateAfter({
+    required String chatId,
+    required String messageId,
+    required String newContent,
+  }) {
+    final trimmed = newContent.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(
+        newContent,
+        'newContent',
+        'Edited message content cannot be empty',
+      );
+    }
+
+    return _db.transaction(() async {
+      final row =
+          await (_db.select(
+                _db.messages,
+              )..where((t) => t.id.equals(messageId) & t.chatId.equals(chatId)))
+              .getSingleOrNull();
+      if (row == null) {
+        throw StateError('Message $messageId not found in chat $chatId.');
+      }
+      if (ChatRole.fromValue(row.role) != ChatRole.user) {
+        throw StateError('Only user messages can be edited.');
+      }
+
+      final now = DateTime.now();
+      await (_db.update(_db.messages)..where((t) => t.id.equals(messageId)))
+          .write(MessagesCompanion(content: Value(trimmed)));
+      await (_db.delete(_db.messages)..where(
+            (t) =>
+                t.chatId.equals(chatId) &
+                t.sequence.isBiggerThanValue(row.sequence),
+          ))
+          .go();
+      await (_db.update(_db.chats)..where((t) => t.id.equals(chatId))).write(
+        ChatsCompanion(updatedAt: Value(now)),
+      );
+
+      return _mapMessageRow(row).copyWith(content: trimmed);
+    });
+  }
+
   /// Deletes a single message by [messageId] (e.g., before regenerating the
   /// last assistant reply).
   Future<void> deleteMessage(String messageId) async {

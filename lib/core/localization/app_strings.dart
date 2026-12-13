@@ -262,6 +262,14 @@ class AppStrings {
   String get dismissErrorTooltip =>
       isIndonesian ? 'Tutup pesan error' : 'Dismiss error';
   String get openSettings => isIndonesian ? 'Buka Pengaturan' : 'Open Settings';
+  String get editMessageTitle => isIndonesian ? 'Edit Pesan' : 'Edit Message';
+  String get editMessageHint => isIndonesian
+      ? 'Tulis pesan yang diperbarui...'
+      : 'Write your updated message...';
+  String get editMessageTruncateWarning => isIndonesian
+      ? 'Menyimpan akan menghapus pesan setelahnya dan membuat ulang balasan AI.'
+      : 'Saving will remove subsequent messages and regenerate the AI reply.';
+  String get saveAndSend => isIndonesian ? 'Simpan & Kirim' : 'Save & Send';
 
   // User Persona Profile Screen
   String get userPersonaTitle =>
